@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "7807b8b9fcaa8d2585ef4e0a91dc903a",
+    "content-hash": "83d606086ddf78e8537e99329f0683bf",
     "packages": [
         {
             "name": "brick/math",
@@ -1986,40 +1986,34 @@
         },
         {
             "name": "utopia-php/config",
-            "version": "0.2.2",
+            "version": "3.0.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/utopia-php/config.git",
-                "reference": "a3d7bc0312d7150d5e04b1362dc34b2b136908cc"
+                "reference": "bf96c79454dfb8e71486b748e119936ec7b7a19a"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/utopia-php/config/zipball/a3d7bc0312d7150d5e04b1362dc34b2b136908cc",
-                "reference": "a3d7bc0312d7150d5e04b1362dc34b2b136908cc",
+                "url": "https://api.github.com/repos/utopia-php/config/zipball/bf96c79454dfb8e71486b748e119936ec7b7a19a",
+                "reference": "bf96c79454dfb8e71486b748e119936ec7b7a19a",
                 "shasum": ""
             },
             "require": {
-                "php": ">=7.3"
+                "php": ">=8.5",
+                "utopia-php/validators": "^1.0"
             },
-            "require-dev": {
-                "phpunit/phpunit": "^9.3",
-                "vimeo/psalm": "4.0.1"
+            "suggest": {
+                "ext-yaml": "Required only for the YAML parser"
             },
             "type": "library",
             "autoload": {
                 "psr-4": {
-                    "Utopia\\Config\\": "src/Config"
+                    "Utopia\\Config\\": "src/"
                 }
             },
             "notification-url": "https://packagist.org/downloads/",
             "license": [
                 "MIT"
-            ],
-            "authors": [
-                {
-                    "name": "Eldad Fux",
-                    "email": "eldad@appwrite.io"
-                }
             ],
             "description": "A simple Config library to managing application config variables",
             "keywords": [
@@ -2031,9 +2025,10 @@
             ],
             "support": {
                 "issues": "https://github.com/utopia-php/config/issues",
-                "source": "https://github.com/utopia-php/config/tree/0.2.2"
+                "source": "https://github.com/utopia-php/config/tree/3.0.0"
             },
-            "time": "2020-10-24T09:49:09+00:00"
+            "time": "2026-10-07T16:42:34+00:00",
+            "published-time": "2026-10-07T17:02:50+00:00"
         },
         {
             "name": "utopia-php/console",
@@ -2665,7 +2660,8 @@
                 "issues": "https://github.com/utopia-php/validators/issues",
                 "source": "https://github.com/utopia-php/validators/tree/1.0.1"
             },
-            "time": "2026-09-02T15:57:19+00:00"
+            "time": "2026-09-02T15:57:19+00:00",
+            "published-time": "2026-09-02T16:00:32+00:00"
         }
     ],
     "packages-dev": [
@@ -4758,5 +4754,5 @@
     "platform-overrides": {
         "php": "8.5"
     },
-    "plugin-api-version": "2.6.0"
+    "plugin-api-version": "2.11.0"
 }
