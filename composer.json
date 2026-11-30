@@ -31,7 +31,7 @@
     "utopia-php/dsn": "0.2.*",
     "utopia-php/http": "^2.0@RC",
     "utopia-php/orchestration": "^0.19.2",
-    "utopia-php/storage": "^4.4",
+    "utopia-php/storage": "^5.0",
     "utopia-php/system": "0.10.*"
   },
   "require-dev": {
