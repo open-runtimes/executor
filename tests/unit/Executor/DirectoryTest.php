@@ -93,6 +93,42 @@ final class DirectoryTest extends TestCase
         $this->assertFalse(Directory::delete($this->root . '/missing'));
     }
 
+    public function testRemovesLoopingDanglingAndFileSymlinksWithoutFollowingThem(): void
+    {
+        $file = $this->root . '/canary-file';
+        \file_put_contents($file, 'canary file');
+
+        \symlink('..', $this->runtime . '/up');
+        \symlink($this->runtime, $this->runtime . '/src/self');
+        \symlink($this->root . '/missing', $this->runtime . '/dangling');
+        \symlink($file, $this->runtime . '/cache/file');
+
+        $this->assertTrue(Directory::delete($this->runtime));
+
+        $this->assertFileDoesNotExist($this->runtime);
+        $this->assertFalse(\is_link($this->runtime));
+        $this->assertSame('canary file', \file_get_contents($file));
+        $this->assertCanariesIntact();
+    }
+
+    public function testRefusesAnEmptyPath(): void
+    {
+        $this->assertFalse(Directory::delete(''));
+    }
+
+    public function testRefusesTheRootPath(): void
+    {
+        $this->assertFalse(Directory::delete('/'));
+    }
+
+    public function testRefusesAPathWithAParentSegment(): void
+    {
+        $this->assertFalse(Directory::delete($this->runtime . '/src/../cache'));
+
+        $this->assertDirectoryExists($this->runtime . '/cache');
+        $this->assertDirectoryExists($this->runtime . '/src');
+    }
+
     private function assertCanariesIntact(): void
     {
         foreach ($this->canaries as $name => $canary) {

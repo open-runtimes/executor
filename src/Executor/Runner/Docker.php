@@ -2,6 +2,7 @@
 
 namespace OpenRuntimes\Executor\Runner;
 
+use Exception;
 use OpenRuntimes\Executor\Directory;
 use OpenRuntimes\Executor\Exception as ExecutorException;
 use OpenRuntimes\Executor\Logs;
@@ -13,21 +14,24 @@ use Swoole\Timer;
 use Throwable;
 use Utopia\Console;
 use Utopia\Http\Response;
-use Utopia\Orchestration\Orchestration;
-use Utopia\Orchestration\Exception\Timeout as TimeoutException;
 use Utopia\Orchestration\Exception\Orchestration as OrchestrationException;
+use Utopia\Orchestration\Exception\Timeout as TimeoutException;
+use Utopia\Orchestration\Orchestration;
 use Utopia\Storage\Device\Local;
 use Utopia\System\System;
 
 class Docker extends Adapter
 {
+    public const string TEMPORARY_ROOT = '/tmp';
+
     /**
      * @param string[] $networks
      */
     public function __construct(
         private readonly Orchestration $orchestration,
         private readonly Runtimes $runtimes,
-        private readonly array $networks
+        private readonly array $networks,
+        private readonly string $temporary = self::TEMPORARY_ROOT
     ) {
     }
 
@@ -50,7 +54,7 @@ class Docker extends Adapter
             }
 
             if ($i === 9) {
-                throw new \Exception('Runtime not ready. Container not found.');
+                throw new Exception('Runtime not ready. Container not found.');
             }
 
             \usleep(500000); // 0.5s
@@ -65,7 +69,7 @@ class Docker extends Adapter
             }
 
             $runtime = $this->runtimes->get($runtimeName);
-            if ($runtime instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+            if ($runtime instanceof Runtime) {
                 $version = $runtime->version;
                 break;
             }
@@ -94,7 +98,7 @@ class Docker extends Adapter
 
             // Ensure runtime is still present
             $runtime = $this->runtimes->get($runtimeName);
-            if (!$runtime instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+            if (!$runtime instanceof Runtime) {
                 return;
             }
 
@@ -115,7 +119,7 @@ class Docker extends Adapter
         $activeRuntimes = $this->runtimes;
         $timerId = Timer::tick($streamInterval, function () use (&$logsProcess, &$logsChunk, $response, $activeRuntimes, $runtimeName): void {
             $runtime = $activeRuntimes->get($runtimeName);
-            if (!$runtime instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+            if (!$runtime instanceof Runtime) {
                 if (!empty($logsChunk)) {
                     $response->write($logsChunk);
                     $logsChunk = '';
@@ -188,7 +192,7 @@ class Docker extends Adapter
         });
 
         if (!$timerId) {
-            throw new \Exception('Failed to create timer');
+            throw new Exception('Failed to create timer');
         }
 
         Timer::clear($timerId);
@@ -247,7 +251,7 @@ class Docker extends Adapter
 
         if ($this->runtimes->exists($runtimeName)) {
             $existingRuntime = $this->runtimes->get($runtimeName);
-            if ($existingRuntime instanceof \OpenRuntimes\Executor\Runner\Runtime && $existingRuntime->status === 'pending') {
+            if ($existingRuntime instanceof Runtime && $existingRuntime->status === 'pending') {
                 throw new ExecutorException(ExecutorException::RUNTIME_CONFLICT, 'A runtime with the same ID is already being created. Attempt a execution soon.');
             }
 
@@ -311,7 +315,7 @@ class Docker extends Adapter
              * Copy code files from source to a temporary location on the executor
              */
             if ($source !== '' && $source !== '0' && !$sourceDevice->copy($source, $tmpSource, $localDevice)) {
-                throw new \Exception('Failed to copy source code to temporary directory');
+                throw new Exception('Failed to copy source code to temporary directory');
                 ;
             }
 
@@ -319,7 +323,7 @@ class Docker extends Adapter
              * Create the mount folder
              */
             if (!$localDevice->createDirectory(\dirname($tmpBuild))) {
-                throw new \Exception("Failed to create temporary directory");
+                throw new Exception('Failed to create temporary directory');
             }
 
             $this->orchestration
@@ -382,7 +386,7 @@ class Docker extends Adapter
             );
 
             if ($containerId === '' || $containerId === '0') {
-                throw new \Exception('Failed to create runtime');
+                throw new Exception('Failed to create runtime');
             }
 
             /**
@@ -457,7 +461,7 @@ class Docker extends Adapter
                 try {
                     $size = RegularFile::copy($tmpBuild, $snapshot);
                     if ($size === null) {
-                        throw new \Exception('Something went wrong when starting runtime.');
+                        throw new Exception('Something went wrong when starting runtime.');
                     }
 
                     $container['size'] = $size;
@@ -466,7 +470,7 @@ class Docker extends Adapter
                     $path = $destinationDevice->getPath(\uniqid() . '.' . \pathinfo($tmpBuild, PATHINFO_EXTENSION));
 
                     if (!$localDevice->copy($snapshot, $path, $destinationDevice)) {
-                        throw new \Exception('Failed to move built code to storage');
+                        throw new Exception('Failed to move built code to storage');
                     };
                 } finally {
                     // A runtime kept after its build keeps /tmp/<runtime>, so the copy is removed here.
@@ -486,7 +490,7 @@ class Docker extends Adapter
             ]);
 
             $runtime = $this->runtimes->get($runtimeName);
-            if ($runtime instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+            if ($runtime instanceof Runtime) {
                 $runtime->updated = \microtime(true);
                 $runtime->status = 'Up ' . \round($duration, 2) . 's';
                 $runtime->initialised = 1;
@@ -534,14 +538,7 @@ class Docker extends Adapter
                 \sleep(2); // Allow time to read logs
             }
 
-            // Silently try to kill container
-            try {
-                $this->orchestration->remove($runtimeName, true);
-            } catch (Throwable) {
-            }
-
-            Directory::delete('/tmp/' . $runtimeName);
-            $this->runtimes->remove($runtimeName);
+            $this->removeRuntime($runtimeName);
 
             if ($throwable instanceof ExecutorException) {
                 throw $throwable;
@@ -552,21 +549,14 @@ class Docker extends Adapter
                 $message .= $chunk['content'];
             }
 
-            throw new \Exception($message, $throwable->getCode() ?: 500, $throwable);
+            throw new Exception($message, $throwable->getCode() ?: 500, $throwable);
         }
 
         // Container cleanup
         if ($remove) {
             \sleep(2); // Allow time to read logs
 
-            // Silently try to kill container
-            try {
-                $this->orchestration->remove($runtimeName, true);
-            } catch (Throwable) {
-            }
-
-            Directory::delete('/tmp/' . $runtimeName);
-            $this->runtimes->remove($runtimeName);
+            $this->removeRuntime($runtimeName);
         }
 
         // Remove weird symbol characters (for example from Next.js)
@@ -575,6 +565,26 @@ class Docker extends Adapter
         }
 
         return $container;
+    }
+
+    private function removeRuntime(string $runtimeName): void
+    {
+        try {
+            $removed = $this->orchestration->remove($runtimeName, true);
+        } catch (Throwable) {
+            $removed = false;
+        }
+
+        if ($removed) {
+            Directory::delete($this->temporaryPath($runtimeName));
+        }
+
+        $this->runtimes->remove($runtimeName);
+    }
+
+    private function temporaryPath(string $runtimeName): string
+    {
+        return $this->temporary . '/' . $runtimeName;
     }
 
     /**
@@ -616,14 +626,14 @@ class Docker extends Adapter
             \str_contains($cacheKey, '\\') ||
             \preg_match('#(^|/)\.\.(?:/|$)#', $cacheKey) === 1
         ) {
-            throw new \Exception('Invalid build cache key', 400);
+            throw new Exception('Invalid build cache key', 400);
         }
     }
 
     private function restoreBuildCacheArtifact(string $cacheKey, string $tmpCache, Local $localDevice): void
     {
         if (!$localDevice->createDirectory($tmpCache)) {
-            throw new \Exception('Failed to create build cache directory');
+            throw new Exception('Failed to create build cache directory');
         }
 
         $cacheDevice = $this->getBuildCacheDevice();
@@ -634,7 +644,7 @@ class Docker extends Adapter
         }
 
         if (!$cacheDevice->copy($artifact, $tmpCache . '/stores.sqfs', $localDevice)) {
-            throw new \Exception('Failed to restore build cache artifact');
+            throw new Exception('Failed to restore build cache artifact');
         }
     }
 
@@ -654,7 +664,7 @@ class Docker extends Adapter
             $destinationArtifact = $this->getBuildCacheArtifactPath($cacheDevice, $cacheKey);
 
             if (!$localDevice->copy($snapshot, $destinationArtifact, $cacheDevice)) {
-                throw new \Exception('Failed to store build cache artifact');
+                throw new Exception('Failed to store build cache artifact');
             }
         } finally {
             @\unlink($snapshot);
@@ -790,13 +800,13 @@ class Docker extends Adapter
                         // If the runtime fails to start, it will return 400, except for 409
                         // which indicates that the runtime is already being created
                         $error = $body['message'];
-                        throw new \Exception('An internal curl error has occurred while starting runtime! Error Msg: ' . $error, 500);
+                        throw new Exception('An internal curl error has occurred while starting runtime! Error Msg: ' . $error, 500);
                     } else {
                         break;
                     }
                 } elseif ($errNo !== 111) {
                     // Connection refused - see https://openswoole.com/docs/swoole-error-code
-                    throw new \Exception('An internal curl error has occurred while starting runtime! Error Msg: ' . $error, 500);
+                    throw new Exception('An internal curl error has occurred while starting runtime! Error Msg: ' . $error, 500);
                 }
 
                 \usleep(500000); // 0.5s
@@ -808,7 +818,7 @@ class Docker extends Adapter
 
         // Update runtimes
         $runtime = $this->runtimes->get($runtimeName);
-        if ($runtime instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+        if ($runtime instanceof Runtime) {
             $runtime->updated = \time();
             $this->runtimes->set($runtimeName, $runtime);
         }
@@ -822,7 +832,7 @@ class Docker extends Adapter
             }
 
             $runtimeStatus = $this->runtimes->get($runtimeName);
-            if (!$runtimeStatus instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+            if (!$runtimeStatus instanceof Runtime) {
                 throw new ExecutorException(ExecutorException::RUNTIME_NOT_FOUND, 'Runtime no longer exists.');
             }
 
@@ -838,7 +848,7 @@ class Docker extends Adapter
 
         // Ensure we have secret
         $runtime = $this->runtimes->get($runtimeName);
-        if (!$runtime instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+        if (!$runtime instanceof Runtime) {
             throw new ExecutorException(ExecutorException::RUNTIME_NOT_FOUND, 'Runtime secret not found. Please re-create the runtime.', 500);
         }
 
@@ -846,7 +856,7 @@ class Docker extends Adapter
         $secret = $runtime->key;
         $runtimeImage = $runtime->image; // Executions on a running runtime may omit the image
         if ($secret === '' || $secret === '0') {
-            throw new \Exception('Runtime secret not found. Please re-create the runtime.', 500);
+            throw new Exception('Runtime secret not found. Please re-create the runtime.', 500);
         }
 
         $executeV2 = function () use ($variables, $payload, $secret, $hostname, $timeout): array {
@@ -1052,8 +1062,8 @@ class Docker extends Adapter
             $errors = '';
             // The runtime sends this id, so it may only name a file directly in its own logs directory.
             if ($fileId !== '' && $fileId !== '0' && \ctype_alnum($fileId)) {
-                $logFile = '/tmp/' . $runtimeName . '/logs/' . $fileId . '_logs.log';
-                $errorFile = '/tmp/' . $runtimeName . '/logs/' . $fileId . '_errors.log';
+                $logFile = $this->temporaryPath($runtimeName) . '/logs/' . $fileId . '_logs.log';
+                $errorFile = $this->temporaryPath($runtimeName) . '/logs/' . $fileId . '_errors.log';
 
                 // The runtime writes these files, so a symlink is refused, never followed. unlink
                 // removes a symlink itself, never its target.
@@ -1126,7 +1136,7 @@ class Docker extends Adapter
 
             // Update swoole table
             $runtime = $this->runtimes->get($runtimeName);
-            if ($runtime instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+            if ($runtime instanceof Runtime) {
                 $runtime->listening = 1;
                 $this->runtimes->set($runtimeName, $runtime);
             }
@@ -1171,7 +1181,7 @@ class Docker extends Adapter
                 throw new ExecutorException(ExecutorException::EXECUTION_TIMEOUT, $executionResponse['error'], 400);
             }
 
-            throw new \Exception('Internal curl error has occurred within the executor! Error Number: ' . $executionResponse['errNo'], 500);
+            throw new Exception('Internal curl error has occurred within the executor! Error Number: ' . $executionResponse['errNo'], 500);
         }
 
         // Successful execution
@@ -1197,7 +1207,7 @@ class Docker extends Adapter
 
         // Update swoole table
         $runtime = $this->runtimes->get($runtimeName);
-        if ($runtime instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+        if ($runtime instanceof Runtime) {
             $runtime->updated = \microtime(true);
             $this->runtimes->set($runtimeName, $runtime);
         }
@@ -1263,7 +1273,7 @@ class Docker extends Adapter
     public function getRuntime(string $name): mixed
     {
         $runtime = $this->runtimes->get($name);
-        if (!$runtime instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+        if (!$runtime instanceof Runtime) {
             throw new ExecutorException(ExecutorException::RUNTIME_NOT_FOUND);
         }
 

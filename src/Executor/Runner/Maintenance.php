@@ -2,6 +2,7 @@
 
 namespace OpenRuntimes\Executor\Runner;
 
+use Closure;
 use OpenRuntimes\Executor\Directory;
 use OpenRuntimes\Executor\Runner\Repository\Runtimes;
 use Swoole\Timer;
@@ -22,7 +23,8 @@ class Maintenance
 
     public function __construct(
         private readonly Orchestration $orchestration,
-        private readonly Runtimes $runtimes
+        private readonly Runtimes $runtimes,
+        private readonly string $temporary = Docker::TEMPORARY_ROOT
     ) {
     }
 
@@ -40,11 +42,6 @@ class Maintenance
         Console::info(sprintf('[Maintenance] Started task on interval %d seconds.', $intervalSeconds));
     }
 
-    /**
-     * Removes runtime containers this executor no longer tracks, such as those
-     * left running by a previous executor process. Their temp directories get
-     * cleaned up, so a restart would leave them crash looping without code.
-     */
     public function removeOrphans(): void
     {
         $containers = $this->orchestration->list(['label' => 'openruntimes-executor=' . System::getHostname()]);
@@ -54,7 +51,7 @@ class Maintenance
         );
 
         $jobs = array_map(
-            fn (Container $orphan): \Closure => function () use ($orphan): bool {
+            fn (Container $orphan): Closure => function () use ($orphan): bool {
                 try {
                     return $this->orchestration->remove($orphan->getId(), force: true);
                 } catch (Throwable $throwable) {
@@ -81,7 +78,7 @@ class Maintenance
 
         Timer::clear($this->timerId);
         $this->timerId = false;
-        Console::info("[Maintenance] Stopped task.");
+        Console::info('[Maintenance] Stopped task.');
     }
 
     /**
@@ -97,7 +94,7 @@ class Maintenance
             // A runtime that is still being created is never idle, no matter how long
             // its build runs. Its "updated" timestamp is only refreshed once creation
             // finishes, so reaping it here would kill the in-flight build container.
-            fn (\OpenRuntimes\Executor\Runner\Runtime $runtime): bool => $runtime->initialised === 1 && $runtime->updated < $threshold
+            fn (Runtime $runtime): bool => $runtime->initialised === 1 && $runtime->updated < $threshold
         );
 
         // Remove from in-memory state before removing the container.
@@ -111,7 +108,7 @@ class Maintenance
         // A removal can fail if the container is already gone. Swallow it, an
         // uncaught exception in this coroutine would take the whole executor down.
         $jobs = array_map(
-            fn (\OpenRuntimes\Executor\Runner\Runtime $candidate): \Closure => function () use ($candidate): bool {
+            fn (Runtime $candidate): Closure => function () use ($candidate): bool {
                 try {
                     return $this->orchestration->remove($candidate->name, force: true);
                 } catch (Throwable $throwable) {
@@ -125,7 +122,7 @@ class Maintenance
         $results = batch($jobs);
         $removed = \count(array_filter($results));
 
-        Console::info(sprintf('[Maintenance] Removed %d/', $removed) . \count($candidates) . " inactive runtimes.");
+        Console::info(sprintf('[Maintenance] Removed %d/', $removed) . \count($candidates) . ' inactive runtimes.');
 
         $this->cleanupTmp();
     }
@@ -145,17 +142,16 @@ class Maintenance
             $containers
         ));
 
-        $tmpPath = DIRECTORY_SEPARATOR . 'tmp' . DIRECTORY_SEPARATOR;
-        $prefix = $tmpPath . System::getHostname() . '-';
-
-        foreach (\glob($prefix . '*') ?: [] as $entry) {
-            $runtimeName = substr($entry, \strlen($tmpPath));
+        foreach (\glob($this->temporary . '/' . System::getHostname() . '-*') ?: [] as $entry) {
+            $runtimeName = \basename($entry);
             if ($this->runtimes->exists($runtimeName) || isset($live[$runtimeName])) {
                 continue;
             }
 
             if (Directory::delete($entry)) {
                 Console::info(sprintf('[Maintenance] Removed %s.', $entry));
+            } else {
+                Console::warning(sprintf('[Maintenance] Failed to remove %s.', $entry));
             }
         }
     }
