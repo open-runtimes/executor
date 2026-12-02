@@ -4,54 +4,49 @@ declare(strict_types=1);
 
 namespace OpenRuntimes\Executor;
 
+/**
+ * Deletes a tree without ever following its entries.
+ * Nothing may write to the tree while it is deleted: the owning container must be gone.
+ */
 final class Directory
 {
-    /**
-     * Deletes a path without following symbolic links: links are unlinked, never traversed.
-     */
+    private const int MODE_TYPE_MASK = 0o170000;
+
+    private const int MODE_DIRECTORY = 0o040000;
+
     public static function delete(string $path): bool
     {
+        // A trailing slash makes lstat resolve a symlink to its target directory.
         $path = \rtrim($path, '/');
-        if ($path === '') {
-            $path = '/';
-        }
-
-        if (\is_link($path)) {
-            return \unlink($path);
-        }
-
-        if (!\file_exists($path)) {
+        if ($path === '' || \in_array('..', \explode('/', $path), true)) {
             return false;
         }
 
-        if (!\is_dir($path)) {
-            return \unlink($path);
+        $stat = @\lstat($path);
+        if ($stat === false) {
+            return false;
         }
 
-        $entries = \scandir($path);
-        if ($entries === false) {
+        if (($stat['mode'] & self::MODE_TYPE_MASK) !== self::MODE_DIRECTORY) {
+            return @\unlink($path);
+        }
+
+        $children = @\scandir($path);
+        if ($children === false) {
             return false;
         }
 
         $deleted = true;
-        foreach ($entries as $entry) {
-            if ($entry === '.') {
+        foreach ($children as $child) {
+            if (\in_array($child, ['.', '..'], true)) {
                 continue;
             }
 
-            if ($entry === '..') {
-                continue;
-            }
-
-            if (!self::delete($path . '/' . $entry)) {
+            if (!self::delete($path . '/' . $child)) {
                 $deleted = false;
             }
         }
 
-        if (!$deleted) {
-            return false;
-        }
-
-        return \rmdir($path);
+        return @\rmdir($path) && $deleted;
     }
 }

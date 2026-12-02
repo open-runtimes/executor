@@ -21,7 +21,8 @@ class Maintenance
 
     public function __construct(
         private readonly Orchestration $orchestration,
-        private readonly Runtimes $runtimes
+        private readonly Runtimes $runtimes,
+        private readonly string $temporary = Workspace::ROOT
     ) {
     }
 
@@ -50,7 +51,7 @@ class Maintenance
 
         Timer::clear($this->timerId);
         $this->timerId = false;
-        Console::info("[Maintenance] Stopped task.");
+        Console::info('[Maintenance] Stopped task.');
     }
 
     /**
@@ -63,7 +64,7 @@ class Maintenance
         $threshold = \time() - $inactiveSeconds;
         $candidates = array_filter(
             $this->runtimes->list(),
-            fn (\OpenRuntimes\Executor\Runner\Runtime $runtime): bool => $runtime->updated < $threshold
+            fn (Runtime $runtime): bool => $runtime->updated < $threshold
         );
 
         // Remove from in-memory state before removing the container.
@@ -75,13 +76,13 @@ class Maintenance
 
         // Then, remove forcefully terminate the associated running container.
         $jobs = array_map(
-            fn (\OpenRuntimes\Executor\Runner\Runtime $candidate): \Closure => fn (): bool => $this->orchestration->remove($candidate->name, force: true),
+            fn (Runtime $candidate): \Closure => fn (): bool => $this->orchestration->remove($candidate->name, force: true),
             $candidates
         );
         $results = batch($jobs);
         $removed = \count(array_filter($results));
 
-        Console::info(sprintf('[Maintenance] Removed %d/', $removed) . \count($candidates) . " inactive runtimes.");
+        Console::info(sprintf('[Maintenance] Removed %d/', $removed) . \count($candidates) . ' inactive runtimes.');
 
         $this->cleanupTmp();
     }
@@ -100,11 +101,8 @@ class Maintenance
             $live[$container->getName()] = true;
         }
 
-        $tmpPath = '/tmp/';
-        $prefix = $tmpPath . System::getHostname() . '-';
-
-        foreach (\glob($prefix . '*') ?: [] as $entry) {
-            $runtimeName = \substr($entry, \strlen($tmpPath));
+        foreach (\glob(Workspace::path(System::getHostname() . '-*', $this->temporary)) ?: [] as $entry) {
+            $runtimeName = \basename($entry);
             if (isset($live[$runtimeName])) {
                 continue;
             }
@@ -113,9 +111,12 @@ class Maintenance
                 continue;
             }
 
-            if (Directory::delete($entry)) {
-                Console::info(\sprintf('[Maintenance] Removed %s.', $entry));
+            if (!Directory::delete($entry)) {
+                Console::warning(\sprintf('[Maintenance] Failed to remove %s.', $entry));
+                continue;
             }
+
+            Console::info(\sprintf('[Maintenance] Removed %s.', $entry));
         }
     }
 }
