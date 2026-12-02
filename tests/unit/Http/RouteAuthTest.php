@@ -39,7 +39,7 @@ final class RouteAuthTest extends TestCase
             $this->assertMatchesRegularExpression(
                 "/->groups\\(\\[[^\\]]*?'api'/",
                 $body,
-                "Route {$path} must declare the api group so the executor secret check applies"
+                sprintf('Route %s must declare the api group so the executor secret check applies', $path)
             );
         }
 
