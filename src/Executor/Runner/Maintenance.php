@@ -2,13 +2,13 @@
 
 namespace OpenRuntimes\Executor\Runner;
 
+use OpenRuntimes\Executor\Directory;
 use OpenRuntimes\Executor\Runner\Repository\Runtimes;
 use Swoole\Timer;
 use Throwable;
 use Utopia\Console;
 use Utopia\Orchestration\Container;
 use Utopia\Orchestration\Orchestration;
-use Utopia\Storage\Device\Local;
 use Utopia\System\System;
 
 use function Swoole\Coroutine\batch;
@@ -132,17 +132,29 @@ class Maintenance
 
     private function cleanupTmp(): void
     {
-        $localDevice = new Local();
+        try {
+            $containers = $this->orchestration->list(['label' => 'openruntimes-executor=' . System::getHostname()]);
+        } catch (Throwable $throwable) {
+            Console::error(sprintf('[Maintenance] Skipped temp cleanup, failed to list containers: %s', $throwable->getMessage()));
+
+            return;
+        }
+
+        $live = array_flip(array_map(
+            fn (Container $container): string => $container->getName(),
+            $containers
+        ));
+
         $tmpPath = DIRECTORY_SEPARATOR . 'tmp' . DIRECTORY_SEPARATOR;
         $prefix = $tmpPath . System::getHostname() . '-';
 
         foreach (\glob($prefix . '*') ?: [] as $entry) {
             $runtimeName = substr($entry, \strlen($tmpPath));
-            if ($this->runtimes->exists($runtimeName)) {
+            if ($this->runtimes->exists($runtimeName) || isset($live[$runtimeName])) {
                 continue;
             }
 
-            if ($localDevice->deletePath($entry)) {
+            if (Directory::delete($entry)) {
                 Console::info(sprintf('[Maintenance] Removed %s.', $entry));
             }
         }
