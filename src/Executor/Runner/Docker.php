@@ -2,6 +2,7 @@
 
 namespace OpenRuntimes\Executor\Runner;
 
+use OpenRuntimes\Executor\Directory;
 use OpenRuntimes\Executor\Logs;
 use OpenRuntimes\Executor\Exception as ExecutorException;
 use OpenRuntimes\Executor\Runner\Repository\Runtimes;
@@ -519,7 +520,7 @@ class Docker extends Adapter
             } catch (Throwable) {
             }
 
-            $localDevice->deletePath($tmpFolder);
+            Directory::delete('/tmp/' . $runtimeName);
             $this->runtimes->remove($runtimeName);
 
             if ($throwable instanceof ExecutorException) {
@@ -544,7 +545,7 @@ class Docker extends Adapter
             } catch (Throwable) {
             }
 
-            $localDevice->deletePath($tmpFolder);
+            Directory::delete('/tmp/' . $runtimeName);
             $this->runtimes->remove($runtimeName);
         }
 
