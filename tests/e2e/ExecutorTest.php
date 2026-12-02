@@ -250,6 +250,17 @@ class ExecutorTest extends TestCase
         $this->client->setKey($this->key);
     }
 
+    public function testCommandsUnauthorized(): void
+    {
+        $this->client->setKey('');
+        $response = $this->client->call(Client::METHOD_POST, '/runtimes/test-commands-unauth/commands', [], [
+            'command' => 'true',
+        ]);
+        $this->assertEquals(401, $response['headers']['status-code']);
+        $this->assertEquals('Missing executor key', $response['body']['message']);
+        $this->client->setKey($this->key);
+    }
+
     public function testBuild(): void
     {
         $output = '';
@@ -769,19 +780,19 @@ class ExecutorTest extends TestCase
     {
         $output = '';
         $stderr = '';
-        Console::execute('cd /app/tests/resources/functions/php-exit && tar --exclude code.tar.gz -czf code.tar.gz .', '', $output, $stderr);
+        Console::execute('cd /app/tests/resources/functions/node-exit && tar --exclude code.tar.gz -czf code.tar.gz .', '', $output, $stderr);
 
-        $command = 'php src/server.php';
+        $command = 'bash helpers/server.sh';
 
         /** Build runtime */
 
         $params = [
             'runtimeId' => 'test-build-restart-policy',
-            'source' => '/storage/functions/php-exit/code.tar.gz',
+            'source' => '/storage/functions/node-exit/code.tar.gz',
             'destination' => '/storage/builds/test-restart-policy',
-            'entrypoint' => 'index.php',
-            'image' => 'openruntimes/php:v5-8.1',
-            'command' => 'tar -zxf /tmp/code.tar.gz -C /mnt/code && bash helpers/build.sh ""'
+            'entrypoint' => 'index.js',
+            'image' => 'openruntimes/node:v5-22',
+            'command' => 'tar -zxf /tmp/code.tar.gz -C /mnt/code && bash helpers/build.sh "npm i"'
         ];
 
         $response = $this->client->call(Client::METHOD_POST, '/runtimes', [], $params);
@@ -792,22 +803,25 @@ class ExecutorTest extends TestCase
         /** Execute function */
         $response = $this->client->call(Client::METHOD_POST, '/runtimes/test-exec-restart-policy/executions', [], [
             'source' => $buildPath,
-            'entrypoint' => 'index.php',
-            'image' => 'openruntimes/php:v5-8.1',
+            'entrypoint' => 'index.js',
+            'image' => 'openruntimes/node:v5-22',
             'runtimeEntrypoint' => 'cp /tmp/code.tar.gz /mnt/code/code.tar.gz && nohup helpers/start.sh "' . $command . '"',
             'restartPolicy' => 'always'
         ]);
-        $this->assertEquals(500, $response['headers']['status-code']);
+        // The function answers 500 and then ends the server process, which is what the restart count asserts.
+        $this->assertEquals(200, $response['headers']['status-code']);
+        $this->assertEquals(500, $response['body']['statusCode']);
 
         \sleep(5);
 
         $response = $this->client->call(Client::METHOD_POST, '/runtimes/test-exec-restart-policy/executions', [], [
             'source' => $buildPath,
-            'entrypoint' => 'index.php',
-            'image' => 'openruntimes/php:v5-8.1',
+            'entrypoint' => 'index.js',
+            'image' => 'openruntimes/node:v5-22',
             'runtimeEntrypoint' => 'cp /tmp/code.tar.gz /mnt/code/code.tar.gz && nohup helpers/start.sh "' . $command . '"'
         ]);
-        $this->assertEquals(500, $response['headers']['status-code']);
+        $this->assertEquals(200, $response['headers']['status-code']);
+        $this->assertEquals(500, $response['body']['statusCode']);
 
         \sleep(5);
 
