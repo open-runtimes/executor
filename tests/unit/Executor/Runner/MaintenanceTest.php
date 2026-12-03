@@ -7,7 +7,6 @@ namespace Tests\Unit\Executor\Runner;
 use OpenRuntimes\Executor\Runner\Maintenance;
 use OpenRuntimes\Executor\Runner\Repository\Runtimes;
 use OpenRuntimes\Executor\Runner\Runtime;
-use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use Utopia\Orchestration\Container;
@@ -77,7 +76,6 @@ final class MaintenanceTest extends TestCase
         $this->assertCanaryIntact();
     }
 
-    #[RunInSeparateProcess]
     public function testTickStillCleansUpWhenRemovingAReapedContainerFails(): void
     {
         $folder = $this->createRuntimeFolder('reaped');
