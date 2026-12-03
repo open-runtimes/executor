@@ -6,12 +6,15 @@ namespace Tests\Unit\Executor\Runner;
 
 use OpenRuntimes\Executor\Runner\Maintenance;
 use OpenRuntimes\Executor\Runner\Repository\Runtimes;
+use OpenRuntimes\Executor\Runner\Runtime;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use Utopia\Orchestration\Container;
 use Utopia\Orchestration\Exception\Orchestration as OrchestrationException;
 use Utopia\Orchestration\Orchestration;
 use Utopia\System\System;
+
+use function Swoole\Coroutine\run;
 
 final class MaintenanceTest extends TestCase
 {
@@ -71,6 +74,63 @@ final class MaintenanceTest extends TestCase
         $this->assertDirectoryExists($second);
         $this->assertTrue(\is_link($first . '/logs/link'));
         $this->assertCanaryIntact();
+    }
+
+    public function testTickStillCleansUpWhenRemovingAReapedContainerFails(): void
+    {
+        $folder = $this->createRuntimeFolder('reaped');
+        $runtimes = new Runtimes(16);
+        $runtimes->set(\basename($folder), $this->createRuntime(\basename($folder), 1));
+
+        $orchestration = $this->createStub(Orchestration::class);
+        $orchestration->method('remove')->willThrowException(new OrchestrationException('No such container'));
+        $orchestration->method('list')->willReturn([]);
+
+        $this->tick($orchestration, $runtimes);
+
+        $this->assertFalse($runtimes->exists(\basename($folder)));
+        $this->assertFileDoesNotExist($folder);
+        $this->assertCanaryIntact();
+    }
+
+    public function testTickKeepsARuntimeStillBeingCreated(): void
+    {
+        $folder = $this->createRuntimeFolder('building');
+        $runtimes = new Runtimes(16);
+        $runtimes->set(\basename($folder), $this->createRuntime(\basename($folder), 0));
+
+        $orchestration = $this->createMock(Orchestration::class);
+        $orchestration->expects($this->never())->method('remove');
+        $orchestration->method('list')->willReturn([]);
+
+        $this->tick($orchestration, $runtimes);
+
+        $this->assertTrue($runtimes->exists(\basename($folder)));
+        $this->assertDirectoryExists($folder);
+    }
+
+    private function tick(Orchestration $orchestration, Runtimes $runtimes): void
+    {
+        $maintenance = new Maintenance($orchestration, $runtimes, $this->temporary);
+        $method = new ReflectionMethod(Maintenance::class, 'tick');
+
+        run(static fn (): mixed => $method->invoke($maintenance, 60));
+    }
+
+    private function createRuntime(string $name, int $initialised): Runtime
+    {
+        return new Runtime(
+            version: 'v5',
+            created: 0.0,
+            updated: 0.0,
+            name: $name,
+            hostname: $name,
+            status: 'Up',
+            key: 'secret',
+            listening: 1,
+            image: 'openruntimes/node:v5-22',
+            initialised: $initialised,
+        );
     }
 
     private function cleanup(Orchestration $orchestration): void
