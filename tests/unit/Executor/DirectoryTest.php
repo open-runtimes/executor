@@ -149,6 +149,34 @@ final class DirectoryTest extends TestCase
         $this->assertCanaryIntact($target, 'target');
     }
 
+    public function testDeleteRefusesCurrentSegment(): void
+    {
+        $canaries = $this->createCanaries();
+        $runtime = $this->createPlantedTree($canaries);
+
+        $this->assertFalse(Directory::delete('/.'));
+        $this->assertFalse(Directory::delete('/./'));
+        $this->assertFalse(Directory::delete($runtime . '/.'));
+        $this->assertFalse(Directory::delete($runtime . '/./'));
+        $this->assertFalse(Directory::delete($runtime . '/./src'));
+
+        $this->assertDirectoryExists($runtime . '/src');
+        $this->assertDirectoryExists($runtime . '/cache/nested/deeper');
+        $this->assertSame('dot', \file_get_contents($runtime . '/..x'));
+        $this->assertCanariesIntact($canaries);
+    }
+
+    public function testDeleteRemovesPathWithEmptySegment(): void
+    {
+        $canaries = $this->createCanaries();
+        $runtime = $this->createPlantedTree($canaries);
+
+        $this->assertTrue(Directory::delete($this->root . '//runtime'));
+
+        $this->assertFileDoesNotExist($runtime);
+        $this->assertCanariesIntact($canaries);
+    }
+
     /**
      * @return array<string, string>
      */
