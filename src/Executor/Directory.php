@@ -17,7 +17,7 @@ final class Directory
     {
         // A trailing slash makes lstat resolve a symlink to its target directory.
         $path = \rtrim($path, '/');
-        if ($path === '' || \in_array('..', \explode('/', $path), true)) {
+        if ($path === '' || \array_intersect(\explode('/', $path), ['.', '..']) !== []) {
             return false;
         }
 
