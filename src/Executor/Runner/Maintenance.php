@@ -2,11 +2,12 @@
 
 namespace OpenRuntimes\Executor\Runner;
 
+use OpenRuntimes\Executor\Directory;
 use OpenRuntimes\Executor\Runner\Repository\Runtimes;
 use Swoole\Timer;
+use Throwable;
 use Utopia\Console;
 use Utopia\Orchestration\Orchestration;
-use Utopia\Storage\Device\Local;
 use Utopia\System\System;
 
 use function Swoole\Coroutine\batch;
@@ -20,7 +21,8 @@ class Maintenance
 
     public function __construct(
         private readonly Orchestration $orchestration,
-        private readonly Runtimes $runtimes
+        private readonly Runtimes $runtimes,
+        private readonly string $temporary = Workspace::ROOT
     ) {
     }
 
@@ -49,7 +51,7 @@ class Maintenance
 
         Timer::clear($this->timerId);
         $this->timerId = false;
-        Console::info("[Maintenance] Stopped task.");
+        Console::info('[Maintenance] Stopped task.');
     }
 
     /**
@@ -62,7 +64,7 @@ class Maintenance
         $threshold = \time() - $inactiveSeconds;
         $candidates = array_filter(
             $this->runtimes->list(),
-            fn (\OpenRuntimes\Executor\Runner\Runtime $runtime): bool => $runtime->updated < $threshold
+            fn (Runtime $runtime): bool => $runtime->updated < $threshold
         );
 
         // Remove from in-memory state before removing the container.
@@ -74,36 +76,47 @@ class Maintenance
 
         // Then, remove forcefully terminate the associated running container.
         $jobs = array_map(
-            fn (\OpenRuntimes\Executor\Runner\Runtime $candidate): \Closure => fn (): bool => $this->orchestration->remove($candidate->name, force: true),
+            fn (Runtime $candidate): \Closure => fn (): bool => $this->orchestration->remove($candidate->name, force: true),
             $candidates
         );
         $results = batch($jobs);
         $removed = \count(array_filter($results));
 
-        Console::info(sprintf('[Maintenance] Removed %d/', $removed) . \count($candidates) . " inactive runtimes.");
+        Console::info(sprintf('[Maintenance] Removed %d/', $removed) . \count($candidates) . ' inactive runtimes.');
 
         $this->cleanupTmp();
     }
 
     private function cleanupTmp(): void
     {
-        $localDevice = new Local();
-        $tmpPath = DIRECTORY_SEPARATOR . 'tmp' . DIRECTORY_SEPARATOR;
-        $prefix = $tmpPath . System::getHostname() . '-';
+        try {
+            $containers = $this->orchestration->list(['label' => 'openruntimes-executor=' . System::getHostname()]);
+        } catch (Throwable $throwable) {
+            Console::error('[Maintenance] Skipped temp cleanup, failed to list containers: ' . $throwable->getMessage());
+            return;
+        }
 
-        foreach ($localDevice->getFiles($tmpPath) as $entry) {
-            if (!\str_starts_with($entry, $prefix)) {
+        $live = [];
+        foreach ($containers as $container) {
+            $live[$container->getName()] = true;
+        }
+
+        foreach (\glob(Workspace::path(System::getHostname() . '-*', $this->temporary)) ?: [] as $entry) {
+            $runtimeName = \basename($entry);
+            if (isset($live[$runtimeName])) {
                 continue;
             }
 
-            $runtimeName = substr($entry, \strlen($tmpPath));
             if ($this->runtimes->exists($runtimeName)) {
                 continue;
             }
 
-            if ($localDevice->deletePath($entry)) {
-                Console::info(sprintf('[Maintenance] Removed %s.', $entry));
+            if (!Directory::delete($entry)) {
+                Console::warning(\sprintf('[Maintenance] Failed to remove %s.', $entry));
+                continue;
             }
+
+            Console::info(\sprintf('[Maintenance] Removed %s.', $entry));
         }
     }
 }

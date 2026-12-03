@@ -2,8 +2,9 @@
 
 namespace OpenRuntimes\Executor\Runner;
 
-use OpenRuntimes\Executor\Logs;
+use OpenRuntimes\Executor\Directory;
 use OpenRuntimes\Executor\Exception as ExecutorException;
+use OpenRuntimes\Executor\Logs;
 use OpenRuntimes\Executor\Runner\Repository\Runtimes;
 use OpenRuntimes\Executor\StorageFactory;
 use OpenRuntimes\Executor\Validator\TCP;
@@ -11,9 +12,9 @@ use Swoole\Timer;
 use Throwable;
 use Utopia\Console;
 use Utopia\Http\Response;
-use Utopia\Orchestration\Orchestration;
-use Utopia\Orchestration\Exception\Timeout as TimeoutException;
 use Utopia\Orchestration\Exception\Orchestration as OrchestrationException;
+use Utopia\Orchestration\Exception\Timeout as TimeoutException;
+use Utopia\Orchestration\Orchestration;
 use Utopia\Storage\Device\Local;
 use Utopia\System\System;
 
@@ -65,7 +66,7 @@ class Docker extends Adapter
             }
 
             $runtime = $this->runtimes->get($runtimeName);
-            if ($runtime instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+            if ($runtime instanceof Runtime) {
                 $version = $runtime->version;
                 break;
             }
@@ -93,7 +94,7 @@ class Docker extends Adapter
 
             // Ensure runtime is still present
             $runtime = $this->runtimes->get($runtimeName);
-            if (!$runtime instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+            if (!$runtime instanceof Runtime) {
                 return;
             }
 
@@ -114,7 +115,7 @@ class Docker extends Adapter
         $activeRuntimes = $this->runtimes;
         $timerId = Timer::tick($streamInterval, function () use (&$logsProcess, &$logsChunk, $response, $activeRuntimes, $runtimeName): void {
             $runtime = $activeRuntimes->get($runtimeName);
-            if (!$runtime instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+            if (!$runtime instanceof Runtime) {
                 if (!empty($logsChunk)) {
                     $response->write($logsChunk);
                     $logsChunk = '';
@@ -246,7 +247,7 @@ class Docker extends Adapter
 
         if ($this->runtimes->exists($runtimeName)) {
             $existingRuntime = $this->runtimes->get($runtimeName);
-            if ($existingRuntime instanceof \OpenRuntimes\Executor\Runner\Runtime && $existingRuntime->status === 'pending') {
+            if ($existingRuntime instanceof Runtime && $existingRuntime->status === 'pending') {
                 throw new ExecutorException(ExecutorException::RUNTIME_CONFLICT, 'A runtime with the same ID is already being created. Attempt a execution soon.');
             }
 
@@ -465,7 +466,7 @@ class Docker extends Adapter
             ]);
 
             $runtime = $this->runtimes->get($runtimeName);
-            if ($runtime instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+            if ($runtime instanceof Runtime) {
                 $runtime->updated = \microtime(true);
                 $runtime->status = 'Up ' . \round($duration, 2) . 's';
                 $runtime->initialised = 1;
@@ -513,13 +514,7 @@ class Docker extends Adapter
                 \sleep(2); // Allow time to read logs
             }
 
-            // Silently try to kill container
-            try {
-                $this->orchestration->remove($runtimeName, true);
-            } catch (Throwable) {
-            }
-
-            $localDevice->deletePath($tmpFolder);
+            $this->teardown($runtimeName, Workspace::path($runtimeName));
             $this->runtimes->remove($runtimeName);
 
             if ($throwable instanceof ExecutorException) {
@@ -538,13 +533,7 @@ class Docker extends Adapter
         if ($remove) {
             \sleep(2); // Allow time to read logs
 
-            // Silently try to kill container
-            try {
-                $this->orchestration->remove($runtimeName, true);
-            } catch (Throwable) {
-            }
-
-            $localDevice->deletePath($tmpFolder);
+            $this->teardown($runtimeName, Workspace::path($runtimeName));
             $this->runtimes->remove($runtimeName);
         }
 
@@ -554,6 +543,19 @@ class Docker extends Adapter
         }
 
         return $container;
+    }
+
+    private function teardown(string $runtimeName, string $folder): void
+    {
+        try {
+            $removed = $this->orchestration->remove($runtimeName, true);
+        } catch (Throwable) {
+            $removed = false;
+        }
+
+        if ($removed) {
+            Directory::delete($folder);
+        }
     }
 
     /**
@@ -780,7 +782,7 @@ class Docker extends Adapter
 
         // Update runtimes
         $runtime = $this->runtimes->get($runtimeName);
-        if ($runtime instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+        if ($runtime instanceof Runtime) {
             $runtime->updated = \time();
             $this->runtimes->set($runtimeName, $runtime);
         }
@@ -794,7 +796,7 @@ class Docker extends Adapter
             }
 
             $runtimeStatus = $this->runtimes->get($runtimeName);
-            if (!$runtimeStatus instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+            if (!$runtimeStatus instanceof Runtime) {
                 throw new ExecutorException(ExecutorException::RUNTIME_NOT_FOUND, 'Runtime no longer exists.');
             }
 
@@ -810,7 +812,7 @@ class Docker extends Adapter
 
         // Ensure we have secret
         $runtime = $this->runtimes->get($runtimeName);
-        if (!$runtime instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+        if (!$runtime instanceof Runtime) {
             throw new ExecutorException(ExecutorException::RUNTIME_NOT_FOUND, 'Runtime secret not found. Please re-create the runtime.', 500);
         }
 
@@ -1058,7 +1060,7 @@ class Docker extends Adapter
 
             // Update swoole table
             $runtime = $this->runtimes->get($runtimeName);
-            if ($runtime instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+            if ($runtime instanceof Runtime) {
                 $runtime->listening = 1;
                 $this->runtimes->set($runtimeName, $runtime);
             }
@@ -1124,7 +1126,7 @@ class Docker extends Adapter
 
         // Update swoole table
         $runtime = $this->runtimes->get($runtimeName);
-        if ($runtime instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+        if ($runtime instanceof Runtime) {
             $runtime->updated = \microtime(true);
             $this->runtimes->set($runtimeName, $runtime);
         }
@@ -1180,7 +1182,7 @@ class Docker extends Adapter
     public function getRuntime(string $name): mixed
     {
         $runtime = $this->runtimes->get($name);
-        if (!$runtime instanceof \OpenRuntimes\Executor\Runner\Runtime) {
+        if (!$runtime instanceof Runtime) {
             throw new ExecutorException(ExecutorException::RUNTIME_NOT_FOUND);
         }
 
