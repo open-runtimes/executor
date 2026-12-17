@@ -9,7 +9,7 @@ RUN composer install --ignore-platform-reqs --optimize-autoloader \
     --no-plugins --no-scripts --prefer-dist
 
 # Executor
-FROM appwrite/utopia-base:php-8.5-2.1.9@sha256:7ecff3433b58355c926c92ad9c06ff01613d8f14a792bef31ded4eb553c5fc97 AS final
+FROM appwrite/utopia-base:php-8.5-2.1.12@sha256:71fe1b8337128c0d330205f3e195ae34fa9dd3c399fe776f70c2508da62df092 AS final
 
 RUN apk upgrade --no-cache
 RUN apk add --no-cache docker-cli
